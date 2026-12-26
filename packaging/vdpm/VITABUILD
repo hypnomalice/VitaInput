@@ -7,7 +7,7 @@ url="https://github.com/hypnomalice/VitaInput"
 license=('MIT')
 options=('staticlibs')
 source=("https://github.com/hypnomalice/VitaInput/archive/refs/tags/v${pkgver}.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('00bfb22de7d34baf2b4f90ff23d3dc7d6f48b5b0ada9ae74cde70d2c8105f461')
 
 build() {
   cd "VitaInput-${pkgver}"
