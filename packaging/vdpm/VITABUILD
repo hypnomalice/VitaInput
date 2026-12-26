@@ -1,0 +1,26 @@
+pkgname=vitainput
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Clean-room MIT-licensed ergonomic input, stick curves, gyro aiming, and touch zones for PS Vita"
+arch=('vita')
+url="https://github.com/hypnomalice/VitaInput"
+license=('MIT')
+options=('staticlibs')
+source=("https://github.com/hypnomalice/VitaInput/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cd "VitaInput-${pkgver}"
+  mkdir -p build && cd build
+  cmake .. \
+    -DCMAKE_TOOLCHAIN_FILE="${VITASDK}/share/vita.toolchain.cmake" \
+    -DCMAKE_INSTALL_PREFIX="${prefix}" \
+    -DCMAKE_BUILD_TYPE=Release
+  make -j"$(nproc)"
+}
+
+package() {
+  cd "VitaInput-${pkgver}/build"
+  make DESTDIR="${pkgdir}" install
+  install -Dm644 ../LICENSE "${pkgdir}${prefix}/share/licenses/${pkgname}/LICENSE"
+}

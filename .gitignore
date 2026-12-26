@@ -1,0 +1,8 @@
+build/
+*.o
+*.a
+*.elf
+*.velf
+*.self
+*.vpk
+.DS_Store
