@@ -20,6 +20,7 @@ typedef struct {
     VinpDesc        desc;
     bool            is_pstv;
     bool            motion_started;
+    int8_t          port0_ext2_support; /* 0 = unknown, 1 = supported, -1 = fallback to PeekBufferPositive */
     VinpStickConfig stick_l;
     VinpStickConfig stick_r;
     VinpGyroConfig  gyro;
@@ -388,10 +389,20 @@ void vinp_poll(float dt_sec) {
         /* Port 0 on PSTV maps to controller port 1 in Ext2; handheld is port 0 */
         int hw_port = g_vinp.is_pstv ? (int)(port + 1u) : (int)port;
         bool is_ext2 = true;
-        int rc = sceCtrlPeekBufferPositiveExt2(hw_port, &ctrl, 1);
-        if (rc < 0 && port == 0u) {
+        int rc;
+        if (!g_vinp.is_pstv && port == 0u && g_vinp.port0_ext2_support < 0) {
+            /* Cached handheld fallback: skip failing sceCtrlPeekBufferPositiveExt2(0) syscall */
             is_ext2 = false;
             rc = sceCtrlPeekBufferPositive(0, &ctrl, 1);
+        } else {
+            rc = sceCtrlPeekBufferPositiveExt2(hw_port, &ctrl, 1);
+            if (rc < 0 && port == 0u) {
+                if (!g_vinp.is_pstv) g_vinp.port0_ext2_support = -1;
+                is_ext2 = false;
+                rc = sceCtrlPeekBufferPositive(0, &ctrl, 1);
+            } else if (rc >= 0 && !g_vinp.is_pstv && port == 0u) {
+                g_vinp.port0_ext2_support = 1;
+            }
         }
         if (rc < 0) {
             uint32_t prev = g_vinp.prev_buttons[port];

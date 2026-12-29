@@ -177,7 +177,22 @@ void vinp_eval_gyro_delta(const float omega[3], float dt_sec, const VinpGyroConf
 
     float s = clampf(cfg->smoothing, 0.0f, 0.90f);
     if (smooth_xy) {
-        float alpha = (s > 1e-5f) ? expf(logf(s) * dt_sec * 60.0f) : 0.0f;
+        float alpha = 0.0f;
+        if (s > 1e-5f) {
+            float dt60 = dt_sec * 60.0f;
+            if (fabsf(dt60 - 1.0f) < 1e-3f) {
+                /* 60 Hz fast path: expf(logf(s) * 1.0f) == s (zero transcendental calls) */
+                alpha = s;
+            } else {
+                static float s_cached_s     = -1.0f;
+                static float s_cached_log_s = 0.0f;
+                if (s != s_cached_s) {
+                    s_cached_s     = s;
+                    s_cached_log_s = logf(s);
+                }
+                alpha = expf(s_cached_log_s * dt60);
+            }
+        }
         smooth_xy[0] = smooth_xy[0] * alpha + vx * (1.0f - alpha);
         smooth_xy[1] = smooth_xy[1] * alpha + vy * (1.0f - alpha);
         *out_dx = smooth_xy[0] * dt_sec;
