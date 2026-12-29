@@ -7,12 +7,28 @@ static float clampf(float v, float lo, float hi) {
     return (v < lo) ? lo : ((v > hi) ? hi : v);
 }
 
+/* Fast unit-interval power avoiding libm powf() for common stick exponents on Cortex-A9 */
+static float fast_pow_unit(float m, float e) {
+    if (m <= 0.0f) return 0.0f;
+    if (m >= 1.0f) return 1.0f;
+    if (fabsf(e - 1.0f) < 1e-4f)  return m;
+    if (fabsf(e - 1.5f) < 1e-4f)  return m * sqrtf(m);
+    if (fabsf(e - 2.0f) < 1e-4f)  return m * m;
+    if (fabsf(e - 2.25f) < 1e-4f) {
+        float s = sqrtf(m);
+        return m * m * sqrtf(s);
+    }
+    if (fabsf(e - 2.5f) < 1e-4f)  return m * m * sqrtf(m);
+    if (fabsf(e - 3.0f) < 1e-4f)  return m * m * m;
+    return powf(m, e);
+}
+
 static float apply_curve(float mag, const VinpStickConfig *cfg) {
     mag = clampf(mag, 0.0f, 1.0f);
     switch (cfg->curve) {
     case VINP_CURVE_EXPONENTIAL: {
         float expv = (cfg->exponent > 0.1f) ? cfg->exponent : 1.0f;
-        return powf(mag, expv);
+        return fast_pow_unit(mag, expv);
     }
     case VINP_CURVE_SCURVE: {
         /* Smoothstep cubic S-curve: gentle center, crisp mid-range, smooth outer ramp */
@@ -20,9 +36,9 @@ static float apply_curve(float mag, const VinpStickConfig *cfg) {
     }
     case VINP_CURVE_VITA_SHORT_THROW: {
         /* Designed specifically for PS Vita's ~6mm stick travel:
-         * 65% fine cubic micro-aim near center + 35% linear responsiveness so outer flicks stay fast */
-        float expv = (cfg->exponent > 0.1f) ? cfg->exponent : 2.1f;
-        float fine = powf(mag, expv);
+         * 65% fine power curve near center + 35% linear responsiveness so outer flicks stay fast */
+        float expv = (cfg->exponent > 0.1f) ? cfg->exponent : 1.5f;
+        float fine = fast_pow_unit(mag, expv);
         return 0.65f * fine + 0.35f * mag;
     }
     case VINP_CURVE_LINEAR:
@@ -31,28 +47,48 @@ static float apply_curve(float mag, const VinpStickConfig *cfg) {
     }
 }
 
-static void apply_gate(float *x, float *y, VinpGateMode gate) {
+static void apply_gate(float *x, float *y, VinpGateMode gate, bool from_radial) {
+    const float ax = fabsf(*x);
+    const float ay = fabsf(*y);
+    const float len = sqrtf((*x) * (*x) + (*y) * (*y));
+
     if (gate == VINP_GATE_SQUARE) {
+        if (from_radial && len > 1e-6f) {
+            /* Project circular radial stick output onto unit square so diagonals reach (+/-1, +/-1) */
+            float max_xy = (ax >= ay) ? ax : ay;
+            if (max_xy > 1e-6f) {
+                float s = len / max_xy;
+                *x *= s;
+                *y *= s;
+            }
+        }
         *x = clampf(*x, -1.0f, 1.0f);
         *y = clampf(*y, -1.0f, 1.0f);
         return;
     }
+
     if (gate == VINP_GATE_OCTAGON) {
-        /* GameCube octagonal gate: |x|<=1, |y|<=1, |x|+|y|<=sqrt(2) */
-        const float max_sum = 1.41421356f;
-        float ax = fabsf(*x);
-        float ay = fabsf(*y);
-        if (ax > 1.0f) { float s = 1.0f / ax; *x *= s; *y *= s; ax = fabsf(*x); ay = fabsf(*y); }
-        if (ay > 1.0f) { float s = 1.0f / ay; *x *= s; *y *= s; ax = fabsf(*x); ay = fabsf(*y); }
-        if (ax + ay > max_sum) {
-            float s = max_sum / (ax + ay);
+        /* Regular 8-vertex octagon with cardinals at radius 1 and 45-deg notches at radius 1:
+         * boundary satisfies max(|x|,|y|) + (sqrt(2) - 1) * min(|x|,|y|) == 1.0 */
+        const float k_oct = 0.41421356f;
+        float hi = (ax >= ay) ? ax : ay;
+        float lo = (ax >= ay) ? ay : ax;
+        float oct_d = hi + k_oct * lo;
+        if (from_radial && len > 1e-6f && oct_d > 1e-6f) {
+            float s = len / oct_d;
+            *x *= s;
+            *y *= s;
+            oct_d = len;
+        }
+        if (oct_d > 1.0f) {
+            float s = 1.0f / oct_d;
             *x *= s;
             *y *= s;
         }
         return;
     }
+
     /* VINP_GATE_CIRCLE */
-    float len = sqrtf((*x) * (*x) + (*y) * (*y));
     if (len > 1.0f) {
         *x /= len;
         *y /= len;
@@ -75,8 +111,9 @@ void vinp_eval_stick(float raw_x, float raw_y, const VinpStickConfig *cfg,
     float sens  = (cfg->sensitivity > 0.0f) ? cfg->sensitivity : 1.0f;
 
     float rx = 0.0f, ry = 0.0f;
+    bool from_radial = (cfg->deadzone_mode != VINP_DZ_AXIAL);
 
-    if (cfg->deadzone_mode == VINP_DZ_AXIAL) {
+    if (!from_radial) {
         float ax = fabsf(x), ay = fabsf(y);
         if (ax > inner) {
             float m = clampf((ax - inner) / span, 0.0f, 1.0f);
@@ -102,7 +139,7 @@ void vinp_eval_stick(float raw_x, float raw_y, const VinpStickConfig *cfg,
         }
     }
 
-    apply_gate(&rx, &ry, cfg->gate);
+    apply_gate(&rx, &ry, cfg->gate, from_radial);
     *out_x = rx;
     *out_y = ry;
 }
@@ -132,20 +169,22 @@ void vinp_eval_gyro_delta(const float omega[3], float dt_sec, const VinpGyroConf
         pitch_rate *= scale;
     }
 
-    float dx = -yaw_rate   * cfg->sens_x * dt_sec;
-    float dy = -pitch_rate * cfg->sens_y * dt_sec;
-    if (cfg->invert_x) dx = -dx;
-    if (cfg->invert_y) dy = -dy;
+    /* Smooth angular velocity (not frame delta) with dt-independent decay anchored at 60 Hz */
+    float vx = -yaw_rate   * cfg->sens_x;
+    float vy = -pitch_rate * cfg->sens_y;
+    if (cfg->invert_x) vx = -vx;
+    if (cfg->invert_y) vy = -vy;
 
-    float alpha = clampf(cfg->smoothing, 0.0f, 0.90f);
+    float s = clampf(cfg->smoothing, 0.0f, 0.90f);
     if (smooth_xy) {
-        smooth_xy[0] = smooth_xy[0] * alpha + dx * (1.0f - alpha);
-        smooth_xy[1] = smooth_xy[1] * alpha + dy * (1.0f - alpha);
-        *out_dx = smooth_xy[0];
-        *out_dy = smooth_xy[1];
+        float alpha = (s > 1e-5f) ? expf(logf(s) * dt_sec * 60.0f) : 0.0f;
+        smooth_xy[0] = smooth_xy[0] * alpha + vx * (1.0f - alpha);
+        smooth_xy[1] = smooth_xy[1] * alpha + vy * (1.0f - alpha);
+        *out_dx = smooth_xy[0] * dt_sec;
+        *out_dy = smooth_xy[1] * dt_sec;
     } else {
-        *out_dx = dx;
-        *out_dy = dy;
+        *out_dx = vx * dt_sec;
+        *out_dy = vy * dt_sec;
     }
 }
 

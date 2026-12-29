@@ -1,14 +1,17 @@
 # SPDX-License-Identifier: MIT
 cmake_minimum_required(VERSION 3.16)
 
-if(DEFINED ENV{VITASDK} AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
+option(VITAINPUT_HOST_ONLY "Build host-only library without VitaSDK" OFF)
+option(VITAINPUT_BUILD_TESTS "Build host unit tests" OFF)
+
+if(DEFINED ENV{VITASDK} AND NOT DEFINED CMAKE_TOOLCHAIN_FILE AND NOT VITAINPUT_HOST_ONLY AND NOT VITAINPUT_BUILD_TESTS)
     set(CMAKE_TOOLCHAIN_FILE "$ENV{VITASDK}/share/vita.toolchain.cmake" CACHE PATH "VitaSDK toolchain file")
 endif()
 
 project(VitaInput VERSION 1.0.0 LANGUAGES C)
 
 if(NOT VITA)
-    message(FATAL_ERROR "VitaInput requires the PS Vita (VitaSDK) toolchain")
+    set(VITAINPUT_HOST_ONLY ON)
 endif()
 
 add_library(VitaInput STATIC
@@ -32,16 +35,23 @@ target_include_directories(VitaInput
 target_compile_options(VitaInput PRIVATE
     -Wall -Wextra -Wno-unused-parameter
     -ffunction-sections -fdata-sections
-    -mcpu=cortex-a9 -mfpu=neon
 )
 
-target_link_libraries(VitaInput PUBLIC
-    SceCtrl_stub
-    SceTouch_stub
-    SceMotion_stub
-    SceSysmem_stub
-    m
-)
+if(VITA)
+    target_compile_options(VitaInput PRIVATE -mcpu=cortex-a9 -mfpu=neon)
+    target_link_libraries(VitaInput PUBLIC
+        SceCtrl_stub
+        SceTouch_stub
+        SceMotion_stub
+        SceSysmem_stub
+        m
+    )
+    set(VITAINPUT_PC_LIBS "-lSceCtrl_stub -lSceTouch_stub -lSceMotion_stub -lSceSysmem_stub -lm")
+else()
+    target_compile_definitions(VitaInput PUBLIC VITAINPUT_HOST_ONLY=1)
+    target_link_libraries(VitaInput PUBLIC m)
+    set(VITAINPUT_PC_LIBS "-lm")
+endif()
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -80,3 +90,10 @@ install(FILES
     "${CMAKE_CURRENT_BINARY_DIR}/vitainput.pc"
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig
 )
+
+if(VITAINPUT_BUILD_TESTS AND NOT VITA)
+    enable_testing()
+    add_executable(test_vitainput tests/test_vitainput.c)
+    target_link_libraries(test_vitainput PRIVATE VitaInput)
+    add_test(NAME test_vitainput COMMAND test_vitainput)
+endif()

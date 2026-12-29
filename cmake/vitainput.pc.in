@@ -6,5 +6,5 @@ includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
 Name: VitaInput
 Description: Clean-room MIT-licensed ergonomic input, stick curves, gyro aiming, and touch zones for PS Vita
 Version: @PROJECT_VERSION@
-Libs: -L${libdir} -lVitaInput -lSceCtrl_stub -lSceTouch_stub -lSceMotion_stub -lSceSysmem_stub -lm
+Libs: -L${libdir} -lVitaInput @VITAINPUT_PC_LIBS@
 Cflags: -I${includedir}
